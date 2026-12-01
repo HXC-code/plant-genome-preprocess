@@ -62,6 +62,7 @@ COMMANDS = {
     "migrate-artifacts",
     "check-names",
     "prune",
+    "preflight",
 }
 def _default_project_root() -> Path:
     """Locate the project root without assuming code lives inside it.
@@ -517,6 +518,20 @@ def build_parser() -> argparse.ArgumentParser:
     prune.add_argument("--dry-run", action="store_true", help="Report without deleting.")
     prune.add_argument("--json", action="store_true", help="Print JSON instead of text.")
     prune.set_defaults(func=_cmd_prune)
+
+    preflight = sub.add_parser(
+        "preflight",
+        help=(
+            "Read-only environment scan BEFORE installing: interpreter, installed "
+            "packages, conflicts, index reachability, external tools, reusable env."
+        ),
+    )
+    _add_project_root(preflight)
+    preflight.add_argument("--python-exe", default="", help="Interpreter to scan (default: current).")
+    preflight.add_argument("--requirements", type=Path, help="Pinned requirements file.")
+    preflight.add_argument("--no-network", action="store_true", help="Skip the index reachability probe.")
+    preflight.add_argument("--json", action="store_true")
+    preflight.set_defaults(func=_cmd_preflight)
     return parser
 
 
@@ -1059,6 +1074,25 @@ def _cmd_prune(args: argparse.Namespace) -> int:
     if result["dry_run"]:
         print("dry run: nothing was deleted")
     return 0
+
+
+def _cmd_preflight(args: argparse.Namespace) -> int:
+    from pgci_preprocess import envcheck
+    from pgci_preprocess.version import __version__
+
+    report = envcheck.scan(
+        args.project_root,
+        python_exe=args.python_exe,
+        requirements=args.requirements or "",
+        source_version=__version__,
+        probe_index=not args.no_network,
+    )
+    if args.json:
+        print(json.dumps(report, ensure_ascii=False, indent=2))
+    else:
+        print(envcheck.render(report))
+    plan = str(report["plan"])
+    return {"reuse": 0, "install": 0, "offline": 3, "blocked": 2}.get(plan, 2)
 
 
 def main(argv: list[str] | None = None) -> int:

@@ -156,6 +156,33 @@ def run_doctor(
             f"{sys.version.split()[0]} ({sys.executable})",
         )
     )
+    checks.append(
+        DoctorCheck(
+            "pip",
+            "PASS" if importlib.util.find_spec("pip") else "WARN",
+            "available" if importlib.util.find_spec("pip")
+            else "pip missing; install cannot run here (use another interpreter or offline source mode)",
+        )
+    )
+    from pgci_preprocess import envcheck
+    from pgci_preprocess.version import __version__
+
+    pins = envcheck.parse_requirements(root / "requirements-wgdi-validated.txt")
+    conflicts = envcheck.evaluate_conflicts(
+        envcheck.installed_packages(sys.executable), pins, __version__
+    )
+    blockers = [c for c in conflicts if c["level"] == "blocker"]
+    warns = [c for c in conflicts if c["level"] == "warn"]
+    if blockers:
+        detail = "; ".join(f"{c['item']}: {c['detail']}" for c in blockers)
+        status = "FAIL"
+    elif warns:
+        detail = "; ".join(f"{c['item']}: {c['detail']}" for c in warns)
+        status = "WARN"
+    else:
+        detail = "no conflicting installed packages detected"
+        status = "PASS"
+    checks.append(DoctorCheck("package-conflicts", status, detail))
     biopython = importlib.util.find_spec("Bio")
     if biopython:
         checks.append(DoctorCheck("biopython", "PASS", "available"))
