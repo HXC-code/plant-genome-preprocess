@@ -209,6 +209,8 @@ def choose_plan(report: dict[str, Any]) -> str:
     if blockers:
         return "blocked"
     if not report["network"].get("reachable"):
+        # An unprobed index is treated like an unreachable one: never start
+        # pip when we have no evidence that a package index can be reached.
         return "offline"
     return "install"
 
@@ -219,6 +221,7 @@ def scan(
     requirements: Path | str = "",
     source_version: str = "",
     probe_index: bool = True,
+    index_url: str = "",
 ) -> dict[str, Any]:
     root = Path(project_root).resolve()
     python_exe = python_exe or sys.executable
@@ -234,7 +237,11 @@ def scan(
             "detail": "当前解释器是 conda base 环境；默认会另建 .wgdi-env，"
                       "不要把钉版依赖装进 base",
         })
-    network = probe_network() if probe_index else {"reachable": True, "index": "(skipped)"}
+    network = (
+        probe_network(index_url)
+        if probe_index
+        else {"reachable": False, "skipped": True, "index": "(skipped)"}
+    )
     report: dict[str, Any] = {
         "project_root": str(root),
         "interpreter": info,
@@ -259,8 +266,14 @@ def render(report: dict[str, Any]) -> str:
         + ("  [conda base]" if info.get("is_conda_base") else "")
         + ("  [venv]" if info.get("is_venv") else ""),
         "已装相关包: " + (", ".join(f"{k}={v}" for k, v in sorted(report["installed"].items())) or "(无)"),
-        f"网络/索引 : {report['network'].get('index')}  "
-        + ("可达" if report["network"].get("reachable") else f"不可达 ({report['network'].get('error', '')})"),
+        "网络/索引 : "
+        + (
+            f"{report['network'].get('index')}  未探测（--no-network，无法判断安装可行性）"
+            if report["network"].get("skipped")
+            else f"{report['network'].get('index')}  "
+            + ("可达" if report["network"].get("reachable")
+               else f"不可达 ({report['network'].get('error', '')})")
+        ),
         "已有环境 : " + (
             f".wgdi-env  Python {report['existing_env'].get('version')}  wgdi={report['existing_env'].get('wgdi') or '无'}"
             if report["existing_env"].get("present") else "无 .wgdi-env"
@@ -278,9 +291,13 @@ def render(report: dict[str, Any]) -> str:
     advice = {
         "reuse": "结论: 已有 .wgdi-env 满足钉版 → 直接复用，无需安装。",
         "install": "结论: 环境干净且索引可达 → 创建/使用 .wgdi-env 并按钉版安装。",
-        "offline": "结论: 索引不可达 → 不要反复重试 pip。改用离线源码模式运行预处理"
-                   "（PYTHONPATH=code/src），或配置镜像后重试："
-                   "bootstrap_wgdi.py --index-url https://pypi.tuna.tsinghua.edu.cn/simple",
+        "offline": (
+            "结论: 索引未探测（--no-network）→ 安装可行性未知；要安装请去掉 --no-network 重扫。"
+            if report["network"].get("skipped")
+            else "结论: 索引不可达 → 不要反复重试 pip。改用离线源码模式运行预处理"
+                 "（PYTHONPATH=code/src），或配置镜像后重试："
+                 "bootstrap_wgdi.py --index-url https://pypi.tuna.tsinghua.edu.cn/simple"
+        ),
         "blocked": "结论: 存在阻断项（Python 版本/解释器不可用/pandas>=3 冲突）→ 先解决再安装，"
                    "不要往当前环境里装。",
     }

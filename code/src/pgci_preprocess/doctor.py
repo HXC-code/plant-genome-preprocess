@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import csv
 import importlib.util
+import json
 import os
 import shutil
 import subprocess
@@ -12,7 +13,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from pgci_preprocess.pipeline import discover_species
-from pgci_preprocess.project_paths import downloads_root
+from pgci_preprocess.project_paths import downloads_root, index_file
 from pgci_preprocess.species_names import SpeciesNamingError, load_species_names
 
 
@@ -216,6 +217,43 @@ def run_doctor(
                 str(downloads),
             )
         )
+        # A path map is what lets commands run without --project-root on a new
+        # machine; a stale one silently points at another project, so surface it.
+        config_path = index_file(root, "machine_paths.json")
+        if not config_path.is_file():
+            checks.append(
+                DoctorCheck(
+                    "machine_paths",
+                    "WARN",
+                    "metadata/machine_paths.json not found; run `python pipeline/discover.py` "
+                    "so commands can resolve this project without --project-root",
+                )
+            )
+        else:
+            try:
+                payload = json.loads(config_path.read_text(encoding="utf-8"))
+            except (OSError, ValueError):
+                payload = {}
+            recorded = str(((payload.get("paths") or {}).get("data_root")) or "")
+            if not recorded:
+                checks.append(DoctorCheck("machine_paths", "WARN", f"no data_root in {config_path}"))
+            elif Path(recorded).resolve() != downloads.resolve():
+                checks.append(
+                    DoctorCheck(
+                        "machine_paths",
+                        "WARN",
+                        f"recorded data_root {recorded} differs from resolved {downloads}; "
+                        "re-run discover if the data moved",
+                    )
+                )
+            else:
+                checks.append(
+                    DoctorCheck(
+                        "machine_paths",
+                        "PASS",
+                        f"data_root={recorded} scanned_at={payload.get('generated_at', '?')}",
+                    )
+                )
         if not inventory_path.is_file():
             checks.append(DoctorCheck("inventory", "FAIL", f"missing: {inventory_path}"))
         else:

@@ -10,6 +10,7 @@ log and print a classified diagnosis instead of raw pip noise.
 from __future__ import annotations
 
 import argparse
+import os
 import shutil
 import subprocess
 import sys
@@ -28,6 +29,12 @@ def venv_python(env_dir: Path) -> Path:
         if candidate.is_file():
             return candidate
     raise FileNotFoundError(f"虚拟环境创建失败：{env_dir}")
+
+
+def should_reuse_environment(plan: str, env_dir: Path, *, force: bool) -> bool:
+    """Reuse only the exact target environment, never a different discovered one."""
+
+    return plan == "reuse" and not force and env_dir.is_dir()
 
 
 def classify_failure(log_text: str) -> str:
@@ -86,6 +93,7 @@ def bootstrap(args: argparse.Namespace) -> int:
         requirements=requirements,
         source_version=__version__,
         probe_index=not args.offline,
+        index_url=args.index_url,
     )
     print(envcheck.render(report))
     print(flush=True)
@@ -103,7 +111,8 @@ def bootstrap(args: argparse.Namespace) -> int:
 
     if args.offline:
         print("[OFFLINE] 跳过全部 pip 安装。预处理可用源码模式运行：")
-        print(f"  set PYTHONPATH={root / 'code' / 'src'}")
+        setenv = "set" if os.name == "nt" else "export"
+        print(f"  {setenv} PYTHONPATH={root / 'code' / 'src'}")
         print("  python -m pgci_preprocess run --project-root <项目>")
         print("或离线安装核心包（核心无第三方依赖，用本地 setuptools，不需网络）：")
         print(f"  {python_exe} -m pip install -e {root / 'code'} --no-build-isolation --no-deps")
@@ -130,7 +139,14 @@ def bootstrap(args: argparse.Namespace) -> int:
         print("GBFF 转换如需 biopython，另行离线安装 wheel；WGDI 下游另跑 bootstrap。")
         return 0
 
-    if plan == "reuse" and not args.force:
+    reuse_target = should_reuse_environment(plan, env_dir, force=args.force)
+    if plan == "reuse" and not reuse_target and not args.force:
+        print(
+            f"[CREATE] 预扫发现的是另一套环境；显式目标不存在: {env_dir}",
+            flush=True,
+        )
+
+    if reuse_target:
         runtime_python = venv_python(env_dir)
         print(f"[REUSE] 已有环境满足钉版，跳过安装: {runtime_python}")
     else:

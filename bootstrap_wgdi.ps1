@@ -8,6 +8,7 @@ param(
     [switch]$AllowUnpinnedFallback,
     [string]$IndexUrl = "",
     [switch]$Offline,
+    [switch]$CoreOnly,
     [switch]$CheckOnly,
     [switch]$UpgradePip
 )
@@ -33,6 +34,7 @@ if ($SkipPal2nal) { $arguments += "--skip-pal2nal" }
 if ($AllowUnpinnedFallback) { $arguments += "--allow-unpinned-fallback" }
 if (-not [string]::IsNullOrWhiteSpace($IndexUrl)) { $arguments += @("--index-url", $IndexUrl) }
 if ($Offline) { $arguments += "--offline" }
+if ($CoreOnly) { $arguments += "--core-only" }
 if ($CheckOnly) { $arguments += "--check-only" }
 if ($UpgradePip) { $arguments += "--upgrade-pip" }
 & $python @arguments

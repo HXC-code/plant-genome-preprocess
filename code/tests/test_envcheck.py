@@ -73,6 +73,15 @@ def test_choose_plan_reuse_install_offline_blocked() -> None:
     })) != "reuse"
 
 
+def test_skipped_probe_is_not_claimed_reachable(tmp_path: Path) -> None:
+    report = envcheck.scan(tmp_path, probe_index=False)
+    assert report["network"]["skipped"] is True
+    assert report["plan"] == "offline"
+    text = envcheck.render(report)
+    assert "未探测" in text
+    assert "索引不可达 →" not in text
+
+
 def test_preflight_cli_reports_and_exits_by_plan(tmp_path: Path) -> None:
     env = {"PYTHONPATH": str(SRC_DIR), "PYTHONIOENCODING": "utf-8"}
     import os
@@ -130,3 +139,18 @@ def test_classify_failure_buckets() -> None:
     assert module.classify_failure("No matching distribution found for numpy==2.4.6") == "wheel"
     assert module.classify_failure("ResolutionImpossible: conflict") == "conflict"
     assert module.classify_failure("something else") == "unknown"
+
+
+def test_bootstrap_reuses_only_the_requested_environment(tmp_path: Path) -> None:
+    from importlib.util import module_from_spec, spec_from_file_location
+
+    spec = spec_from_file_location("bw", PROJECT_ROOT / "tools" / "bootstrap_wgdi.py")
+    module = module_from_spec(spec)
+    spec.loader.exec_module(module)
+    target = tmp_path / "selected-env"
+
+    assert not module.should_reuse_environment("reuse", target, force=False)
+    target.mkdir()
+    assert module.should_reuse_environment("reuse", target, force=False)
+    assert not module.should_reuse_environment("reuse", target, force=True)
+    assert not module.should_reuse_environment("install", target, force=False)
