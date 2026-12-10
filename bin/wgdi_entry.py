@@ -1,31 +1,21 @@
-"""Launch pinned upstream WGDI with the compatibility patches managed here."""
-import sys
+"""WGDI 启动入口。
+
+本仓库的兼容补丁已直接写进 ``vendor/wgdi`` 源码：
+  - base.py   ：config() 工具路径便携化、load_conf() 的 REMOVE_TANDEM 强制；
+  - run.py    ：--remove-tandem / 末尾裸 -r、PAL2NAL 预检；
+  - ks_peaks.py：tandem_length 的 int() 转换。
+使用 vendor 时本文件只是薄启动器。
+
+例外：对外发布包（build_release_package.py）按许可声明不携带 WGDI 源码，
+运行环境是 pip 安装的原版 wgdi==0.75。检测到未打补丁的原版时，下面的
+_release_fallback() 在运行时补上同一套行为；vendor 路径永远不会走到它。
+"""
 import os
 import shutil
+import sys
 from pathlib import Path
 
-# 兼容 matplotlib >= 3.9：wgdi 0.75 的 block_ks.py 用了已移除的 cm.get_cmap
-try:
-    import matplotlib
-    import matplotlib.cm as _cm
-    if not hasattr(_cm, "get_cmap"):
-        if hasattr(matplotlib, "colormaps"):
-            _cm.get_cmap = matplotlib.colormaps.get_cmap
-        else:
-            from matplotlib import cm as _cm2
-            _cm.get_cmap = getattr(_cm2, "get_cmap", None)
-except Exception:
-    pass
-
-import wgdi.base as _wgdi_base
-
-_project_root = Path(__file__).resolve().parent.parent
-_original_config = _wgdi_base.config
-
-
-def _resolve_tool(environment_name: str, legacy_environment: str, command: str):
-    configured = os.environ.get(environment_name) or os.environ.get(legacy_environment)
-    return configured or shutil.which(command)
+_PROJECT_ROOT = Path(__file__).resolve().parent.parent
 
 
 def _pal2nal_path():
@@ -34,85 +24,80 @@ def _pal2nal_path():
         path = Path(configured)
         return path.resolve() if path.is_file() else None
     candidates = (
-        _project_root / "external" / "pal2nal.v14" / "pal2nal.pl",
-        _project_root / "code" / "tools" / "pal2nal.v14" / "pal2nal.pl",
+        _PROJECT_ROOT / "external" / "pal2nal.v14" / "pal2nal.pl",
+        _PROJECT_ROOT / "code" / "tools" / "pal2nal.v14" / "pal2nal.pl",
     )
     return next((path for path in candidates if path.is_file()), None)
 
 
-def _config_with_portable_tools():
-    items = dict(_original_config())
-    overrides = {
-        "mafft_path": _resolve_tool("WGDI_MAFFT", "MAFFT", "mafft"),
-        "muscle_path": _resolve_tool("WGDI_MUSCLE", "MUSCLE", "muscle"),
-        "yn00_path": _resolve_tool("WGDI_YN00", "YN00", "yn00"),
-        "iqtree_path": _resolve_tool("WGDI_IQTREE", "IQTREE", "iqtree"),
-        "trimal_path": _resolve_tool("WGDI_TRIMAL", "TRIMAL", "trimal"),
-        "fasttree_path": _resolve_tool("WGDI_FASTTREE", "FASTTREE", "fasttree"),
-        "divvier_path": _resolve_tool("WGDI_DIVVIER", "DIVVIER", "divvier"),
-    }
-    pal2nal = _pal2nal_path()
-    if pal2nal:
-        overrides["pal2nal_path"] = str(pal2nal)
-    for key, value in overrides.items():
-        if value:
-            items[key] = value
-    return list(items.items())
+def _release_fallback(base):
+    """仅用于 pip 原版 wgdi==0.75（发布包场景）；vendor 已内置补丁，不会进入。"""
+    try:  # matplotlib >= 3.9 移除了 cm.get_cmap
+        import matplotlib
+        import matplotlib.cm as cm
+        if not hasattr(cm, "get_cmap") and hasattr(matplotlib, "colormaps"):
+            cm.get_cmap = matplotlib.colormaps.get_cmap
+    except Exception:
+        pass
+
+    original_config = base.config
+
+    def config_with_portable_tools():
+        items = dict(original_config())
+        overrides = {
+            f"{tool}_path": (
+                os.environ.get(f"WGDI_{tool.upper()}")
+                or os.environ.get(tool.upper())
+                or shutil.which(tool)
+            )
+            for tool in ("mafft", "muscle", "yn00", "iqtree", "trimal", "fasttree", "divvier")
+        }
+        pal2nal = _pal2nal_path()
+        if pal2nal:
+            overrides["pal2nal_path"] = str(pal2nal)
+        items.update({k: v for k, v in overrides.items() if v})
+        return list(items.items())
+
+    base.config = config_with_portable_tools
+
+    original_str_to_bool = base.str_to_bool
+
+    def str_to_bool(value):
+        return value if isinstance(value, bool) else original_str_to_bool(value)
+
+    base.str_to_bool = str_to_bool
+
+    raw = sys.argv[1:]
+    if "--remove-tandem" in raw or (raw and raw[-1] == "-r"):
+        sys.argv = [a for a in sys.argv if a != "--remove-tandem"]
+        if sys.argv[-1:] == ["-r"]:
+            sys.argv.pop()
+        original_load_conf = base.load_conf
+
+        def load_conf_remove_tandem(file, section):
+            options = original_load_conf(file, section)
+            if section in {"correspondence", "blockks", "kspeaks"}:
+                options = [(k, "false" if k == "tandem" else v) for k, v in options]
+                if not any(k == "tandem" for k, _ in options):
+                    options.append(("tandem", "false"))
+            return options
+
+        base.load_conf = load_conf_remove_tandem
 
 
-_wgdi_base.config = _config_with_portable_tools
+import wgdi.base as _base
 
-_original_str_to_bool = _wgdi_base.str_to_bool
+if not hasattr(_base, "REMOVE_TANDEM"):  # pip 原版 → 发布包兜底
+    _release_fallback(_base)
+    if "-ks" in sys.argv[1:] and _pal2nal_path() is None:
+        print(
+            "错误：PAL2NAL 未安装。请运行 "
+            "`python code/tools/install_pal2nal.py`，或设置 WGDI_PAL2NAL。",
+            file=sys.stderr,
+        )
+        raise SystemExit(2)
 
-
-def _str_to_bool(value):
-    if isinstance(value, bool):
-        return value
-    return _original_str_to_bool(value)
-
-
-_wgdi_base.str_to_bool = _str_to_bool
-
-# Workflow extension: ``-r`` as the final argument means "remove tandem
-# duplicates during tandem-aware WGDI stages".  Upstream ``-r <config>`` remains
-# reserved for its original retention analysis.  ``--remove-tandem`` is the
-# unambiguous long form and is accepted anywhere.
-_raw_args = list(sys.argv[1:])
-if "-ks" in _raw_args and _pal2nal_path() is None:
-    print(
-        "错误：PAL2NAL 未安装。请运行 "
-        "`python code/tools/install_pal2nal.py`，或设置 WGDI_PAL2NAL。",
-        file=sys.stderr,
-    )
-    raise SystemExit(2)
-_remove_tandem = "--remove-tandem" in _raw_args or (
-    bool(_raw_args) and _raw_args[-1] == "-r"
-)
-if _remove_tandem:
-    sys.argv = [
-        item
-        for item in sys.argv
-        if item not in {"--remove-tandem"}
-    ]
-    if sys.argv[-1:] == ["-r"]:
-        sys.argv.pop()
-
-    _original_load_conf = _wgdi_base.load_conf
-
-    def _load_conf_remove_tandem(file, section):
-        options = _original_load_conf(file, section)
-        if section in {"correspondence", "blockks", "kspeaks"}:
-            options = [
-                (key, "false" if key == "tandem" else value)
-                for key, value in options
-            ]
-            if not any(key == "tandem" for key, _value in options):
-                options.append(("tandem", "false"))
-        return options
-
-    _wgdi_base.load_conf = _load_conf_remove_tandem
-
-from wgdi.run import main
+from wgdi.run import main  # noqa: E402  （必须在兜底补丁之后导入）
 
 if __name__ == "__main__":
     sys.argv[0] = "wgdi"

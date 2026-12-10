@@ -1,8 +1,13 @@
 # Third-Party Notices
 
-The repository does not redistribute the WGDI source tree or the external
-bioinformatics executables. They are installed separately by the user or by
-the bootstrap scripts.
+The **release archive** does not redistribute the WGDI source tree or the
+external bioinformatics executables. They are installed separately by the user
+or by the bootstrap scripts.
+
+This lab working tree additionally keeps two vendored copies so offline runs
+are reproducible: `vendor/wgdi` (WGDI 0.75) and `code/tools/pal2nal.v14`
+(PAL2NAL v14). They are not part of a release archive; remove both before
+publishing one. Their upstream terms apply while they remain here.
 
 ## Python runtime
 
@@ -16,7 +21,7 @@ package metadata and installed license files remain authoritative.
 ## PAL2NAL v14 (installed separately)
 
 PAL2NAL is used by WGDI's `-ks` stage to convert protein alignments into codon
-alignments. The workflow release does **not** bundle PAL2NAL. Install it from
+alignments. The release archive does **not** bundle PAL2NAL. Install it from
 the upstream distribution when Ks analysis is needed:
 
 ```bash
